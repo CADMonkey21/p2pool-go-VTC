@@ -922,6 +922,17 @@ func (sc *ShareChain) considerTipLocked(hs []string) {
 	}
 }
 
+// PayoutWindowLoaded reports whether the node has every share in the PPLNS
+// window below its tip, so the payouts it computes match the network's. It is
+// false with no shares and while parents are still being downloaded.
+func (sc *ShareChain) PayoutWindowLoaded() bool {
+	tip := sc.GetTipHash()
+	if tip == nil || tip.IsEqual(sc.genesisHash) {
+		return false
+	}
+	return sc.hasCompletePPLNSWindow(tip)
+}
+
 func (sc *ShareChain) hasCompletePPLNSWindow(prev *chainhash.Hash) bool {
 	if prev == nil || prev.IsEqual(sc.genesisHash) {
 		return true

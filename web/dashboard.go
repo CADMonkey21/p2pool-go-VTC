@@ -377,10 +377,7 @@ func (d *Dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (d *Dashboard) ServeStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	peerCount := 0
-	if d.p2pNode != nil && d.p2pNode.Host != nil {
-		peerCount = len(d.p2pNode.Host.Network().Peers())
-	}
+	peerCount := d.connectedPeers()
 
 	sc := d.workManager.ShareChain
 	stats := sc.GetStats()
@@ -426,8 +423,7 @@ func (d *Dashboard) ServeStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	synced := d.workManager.IsSynced()
-	chainReady := config.Active.SoloMode || peerCount > 0 || stats.SharesTotal > 0
-	ready := synced && hasTemplate && chainReady
+	ready := nodeReady(synced, hasTemplate, config.Active.SoloMode, peerCount, stats.SharesTotal)
 	state := "ready"
 	if !config.Active.LightMode && (!hasTemplate || !d.workManager.IsRPCHealthy()) {
 		state = "waiting_rpc"
