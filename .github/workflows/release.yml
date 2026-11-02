@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
@@ -31,25 +33,30 @@ jobs:
 
           # Linux amd64
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/p2pool-go-vtc .
-          tar -czvf dist/p2pool-go-vtc-${VERSION}-linux-amd64.tar.gz -C dist p2pool-go-vtc -C .. README.md
+          tar -czvf dist/p2pool-go-vtc-${VERSION}-linux-amd64.tar.gz -C dist p2pool-go-vtc -C .. README.md LICENSE
           rm dist/p2pool-go-vtc
 
           # Linux arm64 (Raspberry Pi 4/5 / ARM servers)
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/p2pool-go-vtc .
-          tar -czvf dist/p2pool-go-vtc-${VERSION}-linux-arm64.tar.gz -C dist p2pool-go-vtc -C .. README.md
+          tar -czvf dist/p2pool-go-vtc-${VERSION}-linux-arm64.tar.gz -C dist p2pool-go-vtc -C .. README.md LICENSE
           rm dist/p2pool-go-vtc
 
           # Windows amd64
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/p2pool-go-vtc.exe .
-          zip -j dist/p2pool-go-vtc-${VERSION}-windows-amd64.zip dist/p2pool-go-vtc.exe README.md
+          zip -j dist/p2pool-go-vtc-${VERSION}-windows-amd64.zip dist/p2pool-go-vtc.exe README.md LICENSE
           rm dist/p2pool-go-vtc.exe
 
           # macOS arm64 (Apple Silicon)
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/p2pool-go-vtc .
-          tar -czvf dist/p2pool-go-vtc-${VERSION}-darwin-arm64.tar.gz -C dist p2pool-go-vtc -C .. README.md
+          tar -czvf dist/p2pool-go-vtc-${VERSION}-darwin-arm64.tar.gz -C dist p2pool-go-vtc -C .. README.md LICENSE
           rm dist/p2pool-go-vtc
 
           cd dist && sha256sum * > SHA256SUMS.txt
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*'
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
