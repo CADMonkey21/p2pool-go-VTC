@@ -33,6 +33,10 @@ func doubleSHA256(data []byte) []byte {
 	return h2[:]
 }
 
+// clock is the time isValidVtcAddress checks Taproot activation against.
+// Tests replace it, so the result doesn't depend on the day they run.
+var clock = time.Now
+
 func isValidVtcAddress(addr string) bool {
 	addr = strings.TrimSpace(addr)
 	if strings.HasPrefix(strings.ToLower(addr), "vtc1") || strings.HasPrefix(strings.ToLower(addr), "tvtc1") {
@@ -46,7 +50,7 @@ func isValidVtcAddress(addr string) bool {
 			return false
 		}
 		// Taproot payouts only get a spendable script once every node builds it.
-		if ver == 1 && time.Now().Unix() < work.TaprootPayoutActivationTime {
+		if ver == 1 && clock().Unix() < work.TaprootPayoutActivationTime {
 			return false
 		}
 		return hrp == expectedHrp && work.IsStandardPayout(ver, len(prog), true)
