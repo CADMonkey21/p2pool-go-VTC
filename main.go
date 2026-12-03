@@ -370,6 +370,9 @@ func main() {
 		}()
 	}
 	mux.HandleFunc("/api/status", apiHandler.ServeStatus)
+	// Legacy p2pool endpoints, so One Click Miner can pick this node.
+	mux.HandleFunc("/local_stats", apiHandler.ServeLocalStats)
+	mux.HandleFunc("/current_payouts", apiHandler.ServeCurrentPayouts)
 	mux.HandleFunc("/api/shares", func(w http.ResponseWriter, r *http.Request) {
 		h, _, _ := net.SplitHostPort(r.RemoteAddr)
 		if r.Method != http.MethodGet || (h != "127.0.0.1" && h != "::1") {
