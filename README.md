@@ -28,7 +28,7 @@ An official cloud-hosted bootstrap seed node and public dashboard is live at:
 - **Direct Non-Custodial PPLNS Payouts:** Calculates and embeds proportional PPLNS payouts directly into the block's coinbase transaction outputs (`gentx`), eliminating the need for custodial pool hot wallets or secondary `sendmany` distribution transactions.
 - **Live BIP22 Consensus Verification:** Automatically runs `TestBlockValidity()` against `vertcoind` (`getblocktemplate` proposal mode) on every new block height to guarantee block headers, SegWit witness commitments, Merkle roots, and coinbase outputs pass 100% of Vertcoin Core consensus rules while mining.
 - **Robust Variable Difficulty (Vardiff):** Automatically tunes individual miner target difficulties to maintain steady share submission rates across rigs of any size.
-- **Persistent Share Chain & Block History:** Saves and reloads the verified share chain (`sharechain.db`, a bbolt database written incrementally; an older `sharechain.json` is imported once and renamed to `sharechain.json.migrated`) and found block history (`blocks.json`) across node restarts.
+- **Persistent Share Chain, Peers & Block History:** Saves and reloads the verified share chain (`sharechain.db`, a bbolt database written incrementally; an older `sharechain.json` is imported once and renamed to `sharechain.json.migrated`), verified P2P peers (`peers.json`), and found block history (`blocks.json`) across node restarts.
 
 ---
 
@@ -47,10 +47,10 @@ Because `p2pool-go-VTC` compiles to a native binary with zero Python 2.7 depende
 
 ## Prerequisites
 
-1. A **synced `vertcoind`** instance with RPC enabled in `vertcoin.conf`.
+1. A **synced `vertcoind`** instance (Vertcoin Core v23 or v32, full or pruned) with RPC enabled in `vertcoin.conf` *(skip if using `-light` mode)*.
 2. The **`verthash.dat`** dataset located in your Vertcoin data directory or specified in `config.yaml`.
-3. **Go 1.20+** (Go 1.22+ recommended).
-4. An **open P2P port** on your firewall/router (default `9348`).
+3. **Go 1.25.7+** *(only required if building from source; pre-built binaries are available on the [Releases](https://github.com/CADMonkey21/p2pool-go-VTC/releases) page)*.
+4. An **open P2P port** on your firewall/router (default `9348`; not needed for outbound-only `-p2pbind 127.0.0.1`).
 
 See [PRE_SETUP_GUIDE.md](PRE_SETUP_GUIDE.md) for step-by-step instructions on setting up these prerequisites.
 
@@ -70,24 +70,29 @@ The pool is configured using a single `config.yaml` file (copied from `config.ex
 
 ## Installation & Running
 
+### Option A: Download Pre-Built Binary (Recommended)
+
+Pre-built static binaries (`linux-amd64`, `linux-arm64`, `windows-amd64`, and `darwin-arm64`) with `SHA256SUMS.txt` and SLSA build provenance attestations are published on the [GitHub Releases](https://github.com/CADMonkey21/p2pool-go-VTC/releases) page. No Go toolchain or external `web/static` directory is required.
+
+Download and extract the archive for your platform, grab `config.example.yaml` (rename to `config.yaml`) or pass CLI flags directly, and run `./p2pool-go-vtc`.
+
+### Option B: Build from Source
+
+Requires **Go 1.25.7+**.
+
 1. **Clone the repository:**
    ```bash
-   git clone [https://github.com/CADMonkey21/p2pool-go-VTC.git](https://github.com/CADMonkey21/p2pool-go-VTC.git)
+   git clone https://github.com/CADMonkey21/p2pool-go-VTC.git
    cd p2pool-go-VTC
    ```
 
-2. **Install dependencies:**
-   ```bash
-   go mod tidy
-   ```
-
-3. **Configure the node:**
+2. **Configure the node:**
    ```bash
    cp config.example.yaml config.yaml
    nano config.yaml
    ```
 
-4. **Build and run the node:**
+3. **Build and run the node:**
    ```bash
    go build -o p2pool-go-vtc .
    ./p2pool-go-vtc
@@ -103,10 +108,17 @@ The pool is configured using a single `config.yaml` file (copied from `config.ex
 - **Outbound-only P2P (`-p2pbind 127.0.0.1`):** Binds the libp2p listener to loopback so no inbound port (and no Windows Firewall prompt) is needed. The node still dials peers, joins GossipSub, syncs the sharechain and pulls templates, but skips mDNS, UPnP and UDP transports, advertises no addresses and runs the DHT in client mode. `-p2pbind` accepts any IPv4 or IPv6 address (default `0.0.0.0`; config key `p2pBind`).
 - **No UPnP (`-disable-upnp`):** Skips UPnP/NAT-PMP port mapping of the P2P port (config key `disableUpnp`). A typical One-Click Miner launch is `./p2pool-go-vtc -light -p2pbind 127.0.0.1 -disable-upnp -bind 127.0.0.1`.
 - **Bootstrap Peers (`-peers`):** Comma-separated libp2p multiaddrs, each ending in `/p2p/<PeerID>` (e.g. `-peers "/ip4/1.2.3.4/tcp/9348/p2p/12D3KooW...,/dns4/example.com/tcp/9348/p2p/12D3KooW..."`). When set, it replaces the built-in defaults and any `peers:` in `config.yaml`; invalid entries are logged and skipped.
-- **Readiness Endpoint (`/api/status`):** Returns JSON (`"ready": true`, `"has_template": true`, `"synced": true`, `"peers"`, `"shares_total"`, `"height"`) for One-Click Miner health checks.
-- **Dashboard Stats Endpoint (`/api/stats`):** Returns live hashrates, active miners, PPLNS payouts, and connected P2P peers.
+- **Readiness Endpoint (`/api/status`):** Returns JSON (`"ready": true`, `"has_template": true`, `"synced": true`, `"peers"`, `"shares_total"`, `"height"`, `"version"`) for One-Click Miner health checks (same-origin; no wildcard CORS header).
+- **Dashboard Stats Endpoint (`/api/stats`):** Returns live hashrates, active miners, PPLNS payouts, and connected P2P peers (same-origin; no wildcard CORS header).
 - **Share Export Flag (`-dump-shares`):** Exports all verified shares from `sharechain.db` as indented JSON to stdout (sorted oldest-first) and exits (`./p2pool-go-vtc -dump-shares > shares.json`). Automatically falls back to the local API if the node is currently running.
 - **Loopback Shares Endpoint (`/api/shares`):** Restricted to `127.0.0.1` / `::1`; returns verified shares as JSON (supports `?limit=N`, e.g., `curl -s "http://127.0.0.1:9172/api/shares?limit=10"`).
+
+### Optional Initial Difficulty Hint & Reconnect Vardiff
+
+`p2pool-go-vtc` automatically remembers a miner's last settled Vardiff across transient disconnects (30-minute TTL) and estimates an initial starting difficulty from recent ShareChain history on node restarts. Miners can also explicitly request an initial starting difficulty (clamped to `[min_diff, pool_share_diff]`):
+
+* **Username suffix:** `<VTC_ADDRESS>+0.5` or `<VTC_ADDRESS>.rig1+0.5`
+* **Password hint:** `-p d=0.5` (or `diff=0.5` / `sd=0.5`)
 
 See [LOG_GUIDE.md](LOG_GUIDE.md) for an overview of console log messages and levels.
 
@@ -140,7 +152,7 @@ See [LOG_GUIDE.md](LOG_GUIDE.md) for an overview of console log messages and lev
   - [x] Single-port `cmux` HTTP Web Dashboard & `/api/stats` JSON endpoint
   - [x] Dynamic Host-Aware Web UI branding (`p2poolvtc.com` / local IP detection)
   - [x] Multi-rig address aggregation and Synchronized CLI/Web UI metrics
-  - [x] On-disk ShareChain (`sharechain.db`) and Found Block (`blocks.json`) persistence
+  - [x] On-disk ShareChain (`sharechain.db`), Verified Peer (`peers.json`), and Found Block (`blocks.json`) persistence
 
 ---
 
@@ -156,10 +168,3 @@ If you want to support the development of this project, feel free to donate!
 ```text
 vtc1qx9wlulctjps59jnlcg04z3jwnkku5tgwkj0j0l
 ```
-
-### Optional Initial Difficulty Hint & Reconnect Vardiff
-
-`p2pool-go-vtc` automatically remembers a miner's last settled Vardiff across transient disconnects (30-minute TTL) and estimates an initial starting difficulty from recent ShareChain history on node restarts. Miners can also explicitly request an initial starting difficulty (clamped to `[min_diff, pool_share_diff]`):
-
-* **Username suffix:** `<VTC_ADDRESS>+0.5` or `<VTC_ADDRESS>.rig1+0.5`
-* **Password hint:** `-p d=0.5` (or `diff=0.5` / `sd=0.5`)

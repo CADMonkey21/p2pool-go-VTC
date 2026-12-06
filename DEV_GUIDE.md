@@ -20,14 +20,15 @@ This guide provides an architectural overview of `p2pool-go-VTC` for developers 
 config/             # YAML configuration loader (config.yaml) and CLI flag overrides
 logging/            # Color-coded console and file logging utilities
 net/                # Vertcoin Mainnet/Testnet parameters and Verthash engine bindings
-p2p/                # go-libp2p host, persistent identity (peer.key), mDNS, and GossipSub
-rpc/                # JSON-RPC client for vertcoind (templates, BIP22 proposals, submitblock)
-stratum/            # Stratum server, miner rate monitors, Vardiff loop, and job broadcaster
+p2p/                # go-libp2p host, persistent identity (peer.key), peer cache (peers.json), PEX, mDNS, and GossipSub
+rpc/                # JSON-RPC client for vertcoind v23/v32 (templates, BIP22 proposals, pruned-safe headers, submitblock)
+stratum/            # Stratum server, miner rate monitors, Vardiff loop, reconnect cache, and job broadcaster
 util/               # Endianness helpers and Merkle branch/root calculators
 verthash/           # Verthash PoW hashing implementation backed by verthash.dat
-web/                # HTTP dashboard API (/api/stats) and static frontend assets (web/static/)
-work/               # Core share construction, PPLNS coinbase builder, ShareChain, and WorkManager
-.gitignore          # Ignores compiled binaries, sharechain.db, sharechain.json, peer.key, and runtime logs
+web/                # HTTP dashboard API (/api/stats, /api/status, /api/shares) and embedded frontend (web/static.go)
+work/               # Core share construction, PPLNS coinbase builder, ShareChain, bbolt ShareStore, and WorkManager
+.github/workflows/  # Cross-platform Go release builds (release.yml) with ldflags version stamping and SLSA attestations
+.gitignore          # Ignores compiled binaries, sharechain.db, sharechain.json, peer.key, peers.json, and runtime logs
 README.md           # Project overview and setup instructions
 DEV_GUIDE.md        # Developer architecture guide
 PRE_SETUP_GUIDE.md  # Prerequisite installation guide (Go, vertcoind, verthash.dat, firewall)
@@ -44,7 +45,7 @@ main.go             # Entry point, cmux TCP multiplexer, P2P share listener, and
 
 Instead of legacy Python P2Pool's custom 2011 TCP wire protocol, `p2pool-go-VTC` uses **`go-libp2p`**:
 - **Persistent Identity:** `loadOrCreateIdentity()` generates an Ed25519 private key on first run and saves it to `peer.key` so the node's multiaddr (`/ip4/<IP>/tcp/9348/p2p/<PeerID>`) remains permanent across restarts.
-- **Discovery:** Combines Kademlia DHT (`go-libp2p-kad-dht`) for WAN bootstrap peers configured in `config.yaml` with zero-config `mDNS` (`p2p/discovery/mdns`) for automatic local LAN peer discovery.
+- **Discovery & Peer Cache:** Combines Kademlia DHT (`go-libp2p-kad-dht`) for WAN bootstrap peers configured in `config.yaml`, zero-config `mDNS` for local LAN discovery, and throttled peer exchange (`ExchangePeers`). Verified peers are persisted to `peers.json` (deduplicated by `IP:port` endpoint) and failed dials enforce a per-peer cooldown to prevent dial storms.
 - **P2P Stream Protocols (`libp2p`):**
   - `/p2pool/sync/1.0.0`: Hydrates the contiguous verified ShareChain on startup.
   - `/p2pool/sharereq/1.0.0`: Requests missing parent ancestor shares by hash for topological verification.
@@ -56,11 +57,12 @@ Instead of legacy Python P2Pool's custom 2011 TCP wire protocol, `p2pool-go-VTC`
 
 ### 2. Daemon RPC & Consensus Verification (`rpc/` & `work/manager.go`)
 
-- **`rpc/client.go`**: Lightweight HTTP Basic Auth JSON-RPC client (`req.Close = true` to avoid keep-alive EOF drops).
+- **`rpc/client.go`**: Lightweight HTTP Basic Auth JSON-RPC client (`req.Close = true` to avoid keep-alive EOF drops) with RPC error parsing compatible across Vertcoin Core v23 and v32.
 - **`rpc/blocks.go`**:
   - `GetBlockTemplate()`: Requests SegWit-enabled templates (`"rules": ["segwit"]`).
   - `ProposeBlock()`: Executes a BIP22 dry-run (`getblocktemplate` with `"mode": "proposal"`) so `vertcoind` runs `TestBlockValidity()` on the complete candidate block (header, witness coinbase, PPLNS outputs, BIP141 witness commitment, and transactions) while ignoring the PoW hash target.
   - `SubmitBlock()`: Sends a solved `wire.MsgBlock` to `vertcoind` via `submitblock` and inspects `resp.Result` to ensure `null` (accepted) is returned rather than a rejection reason string.
+  - `GetBlockHeader()`: Uses lightweight `getblockheader` calls for confirmation and 100-block maturity tracking so pruned `vertcoind` nodes work without full block retrieval.
 
 ### 3. Direct Non-Custodial PPLNS Coinbase (`work/coinbase.go`)
 
@@ -76,7 +78,7 @@ Instead of legacy Python P2Pool's custom 2011 TCP wire protocol, `p2pool-go-VTC`
 
 ### 5. Single-Port Multiplexing & Web UI (`main.go` & `web/`)
 
-- **`cmux`**: Multiplexes incoming TCP connections on `stratumPort` (`9172`)—routing HTTP `GET` requests to `httpSrv` (`web/dashboard.go` and `./web/static`) and raw JSON-RPC lines to `StratumServer`.
+- **`cmux` & Embedded Web UI**: Multiplexes incoming TCP connections on `stratumPort` (`9172`)—routing HTTP `GET` requests to `httpSrv` (`web/dashboard.go`) and raw JSON-RPC lines to `StratumServer`. Static UI assets are embedded into the binary via `go:embed` (`web/static.go`), with an automatic disk override if a local `web/static` directory is present. `/api/stats` and `/api/status` are same-origin (no wildcard CORS header).
 - **Multi-Rig Aggregation:** `web/dashboard.go` aggregates multiple connections sharing the same Vertcoin wallet address into a single combined row on the dashboard while tracking individual client rate monitors underneath.
 - **Sharechain Persistence & Export (`work/sharestore.go`):** Persists verified shares incrementally in a `bbolt` database (`sharechain.db`), automatically migrating any legacy `sharechain.json` once on startup (renaming it to `sharechain.json.migrated`). Verified shares can be exported as JSON anytime via `-dump-shares` or the loopback-only `/api/shares?limit=N` HTTP endpoint.
 
@@ -84,3 +86,10 @@ Instead of legacy Python P2Pool's custom 2011 TCP wire protocol, `p2pool-go-VTC`
 - **In-Memory Reconnect Cache**: `StratumServer` caches each authorized worker's latest difficulty (`host|worker` and `worker`) for 30 minutes (`reconnectDiffTTL`) whenever Vardiff updates or a client disconnects.
 - **ShareChain Cold-Start Estimation**: If a node restarts (clearing the in-memory cache), `estimateDiffFromShareChain` inspects the last 30 minutes of verified shares in `ShareChain` for the authorizing payout address and computes an appropriate starting difficulty for `target_time`.
 - **Miner Hint Override**: `parseAuthorizeUserAndHint` supports explicit starting difficulty hints via `+<diff>` on the username (`vtc1...+0.5`) or `d=<diff>` / `diff=<diff>` / `sd=<diff>` in the Stratum password field, clamped to `[min_diff, pool_share_diff]`.
+
+---
+
+## Building & Releasing
+
+- **Toolchain:** Go 1.25.7+ (`go test ./...` runs unit tests across `config`, `p2p`, `stratum`, `web`, and `work`).
+- **Release Automation (`.github/workflows/release.yml`):** Pushing a `v*` tag triggers cross-platform `CGO_ENABLED=0` builds (`linux-amd64`, `linux-arm64`, `windows-amd64`, `darwin-arm64`), stamps `config.Version` via `-ldflags "-s -w -X github.com/CADMonkey21/p2pool-go-VTC/config.Version=<tag>"`, generates `SHA256SUMS.txt`, and attaches SLSA build provenance attestations.

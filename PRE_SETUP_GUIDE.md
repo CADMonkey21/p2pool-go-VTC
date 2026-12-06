@@ -4,18 +4,15 @@ This guide walks through setting up the prerequisites to build and run `p2pool-g
 
 ---
 
-## Step 1: Install Go
+## Step 1: Install Go (Only If Building from Source)
 
-Install Go (1.20+ required, 1.22+ recommended):
+> **Pre-Built Binary Tip:** You can skip Step 1 and Step 5 by downloading a ready-to-run binary for `linux-amd64`, `linux-arm64` (Raspberry Pi 4/5), `windows-amd64`, or `darwin-arm64` from the [Releases](https://github.com/CADMonkey21/p2pool-go-VTC/releases) page.
 
-**For Ubuntu / Debian / Raspberry Pi OS:**
+Building from source requires **Go 1.25.7+** (matching `go.mod`). Distro `apt` packages (`golang-go`) are often older than 1.25.7, so install the official tarball from [go.dev/dl](https://go.dev/dl/):
+
 ```bash
-sudo apt update
-sudo apt install golang-go git -y
-```
-
-Verify your installation:
-```bash
+sudo apt update && sudo apt install git -y
+# Download and extract Go 1.25.7+ for your architecture (amd64 or arm64) from https://go.dev/dl/
 go version
 ```
 
@@ -25,18 +22,19 @@ go version
 
 > **Light Mode Tip:** If you run `./p2pool-go-vtc -light`, you can skip Step 2 completely! Light nodes receive block templates and relay solved blocks over P2P via full-node peers.
 
-`p2pool-go-VTC` communicates with a local, fully synced Vertcoin Core daemon (`vertcoind`) over JSON-RPC.
+`p2pool-go-VTC` communicates with a local, synced Vertcoin Core daemon (`vertcoind`, v23 or v32) over JSON-RPC. Both full and pruned nodes are supported (`txindex=1` is not required).
 
 1. **Install Vertcoin Core:** Download the latest release from the [Vertcoin Core GitHub repository](https://github.com/vertcoin-project/vertcoin-core/releases) or install via Snap.
 2. **Configure `vertcoin.conf`:** Enable the RPC server in `~/.vertcoin/vertcoin.conf` (or `~/snap/vertcoin-core/common/.vertcoin/vertcoin.conf` for Snap installs):
    ```ini
    server=1
    daemon=1
-   txindex=1
    rpcuser=your_rpc_user
    rpcpassword=your_very_strong_rpc_password
    rpcallowip=127.0.0.1
    rpcbind=127.0.0.1
+   # Optional: save disk space with a pruned node (min 550 MB; incompatible with txindex=1)
+   # prune=2000
    ```
 3. **Sync the Blockchain:** Start `vertcoind` and wait until `vertcoin-cli getblockchaininfo` shows `initialblockdownload: false` and `verificationprogress` at `0.9999+`.
 
@@ -76,9 +74,8 @@ If you want external `p2pool-go-VTC` nodes outside your home LAN to connect to y
 ## Step 5: Build and Run `p2pool-go-VTC`
 
 ```bash
-git clone [https://github.com/CADMonkey21/p2pool-go-VTC.git](https://github.com/CADMonkey21/p2pool-go-VTC.git)
+git clone https://github.com/CADMonkey21/p2pool-go-VTC.git
 cd p2pool-go-VTC
-go mod tidy
 cp config.example.yaml config.yaml
 nano config.yaml
 go build -o p2pool-go-vtc .

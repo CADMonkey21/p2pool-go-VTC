@@ -6,7 +6,7 @@ network: "vertcoin"
 # Set to true if running on a testnet (requires a testnet vertcoind daemon).
 testnet: false
 
-# Optional working directory for state files (sharechain.json, blocks.json, peer.key, p2pool.log).
+# Optional working directory for state files (sharechain.db, blocks.json, peer.key, peers.json, p2pool.log).
 # Can also be passed via CLI using: ./p2pool-go-vtc -datadir /path/to/data
 datadir: ""
 
@@ -39,7 +39,7 @@ poolAddress: "vtc1qx9wlulctjps59jnlcg04z3jwnkku5tgwkj0j0l"
 # The fee in percent (e.g., 1.0 = 1%). Committed in each share's metadata but not paid.
 fee: 1.0
 
-# Target number of pool-difficulty share equivalents in the rolling PPLNS window (work-capped, max 24h lookback)
+# Target number of pool-difficulty share equivalents in the rolling PPLNS window (work-capped, max 36h lookback)
 # when calculating direct coinbase payouts.
 pplns_window: 8640
 

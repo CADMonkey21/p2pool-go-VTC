@@ -59,6 +59,7 @@ less -R p2pool.log
   * `verthash.dat` has been loaded into RAM for sub-millisecond share PoW verification.
 - `[INFO] Loaded 859 shares from disk`
   * The verified shares in `sharechain.db` were loaded into `ShareChain` memory on startup. On the first start after upgrading, a `[INFO] Migrated N shares from sharechain.json to sharechain.db` line precedes it.
+- `[INFO] Web UI: Serving embedded static assets` *(or from disk if a local `web/static` folder is present)*
 - `[INFO] MAIN: Startup complete – Stratum + Web UI on :9172. Press Ctrl+C to exit.`
   * The `cmux` listener is live and serving both Stratum miners and the HTTP Web UI on port `9172`.
 - `[WARN] Shutdown signal received. Saving share chain and exiting…` / `[INFO] Sharechain committed successfully.`
@@ -75,6 +76,8 @@ less -R p2pool.log
   * The exact multiaddr other `p2pool-go-VTC` nodes can add to their `config.yaml` (`peers:`) to connect to your node.
 - `[SUCCESS] P2P mDNS: Connected to local LAN peer 12D3KooW...!`
   * Another `p2pool-go-VTC` node on your local network was automatically discovered and connected via mDNS.
+- `[WARN] P2P: Failed to connect to bootstrap peer ...`
+  - Shown if a configured or cached (`peers.json`) peer is temporarily unreachable. Unreachable peers enter a dial cooldown so logs stay quiet.
 - `[INFO] P2P: Validated and added remote peer share ... to ShareChain`
   * A share broadcast by a remote peer over GossipSub passed Verthash PoW validation and was added to your PPLNS window.
 
