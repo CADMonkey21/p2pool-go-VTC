@@ -53,7 +53,7 @@ func TestIsValidVtcAddressRejectsMalformed(t *testing.T) {
 		{"no data part", empty, false},
 		{"v0 with bech32m checksum", enc(true, 0, prog(20)), false},
 		{"v0 bad program length", enc(false, 0, prog(10)), false},
-		{"Taproot before activation", enc(true, 1, prog(32)), false},
+		{"Taproot (P2TR)", enc(true, 1, prog(32)), true},
 		{"P2PKH", base58.CheckEncode(prog(20), 0x47), true},
 		{"P2PKH bad length", base58.CheckEncode(prog(32), 0x47), false},
 	} {
