@@ -416,7 +416,7 @@ func (wm *WorkManager) WatchMaturedBlocks() {
 					changed = true
 					break
 				}
-				blockInfo, err := wm.rpcClient.GetBlock(pb.BlockHash)
+				blockInfo, err := wm.rpcClient.GetBlockHeader(pb.BlockHash)
 				if err != nil {
 					if rpcErr, ok := err.(*rpc.RPCError); ok && rpcErr.Code == -5 {
 						logging.Warnf("Block %s appears orphaned", pb.BlockHash.String())
@@ -429,7 +429,7 @@ func (wm *WorkManager) WatchMaturedBlocks() {
 					pb.State = StateOrphan
 					keep = false
 					changed = true
-				} else if blockInfo.Confirmations >= requiredConfirmations {
+				} else if int64(blockInfo.Confirmations) >= requiredConfirmations {
 					logging.Successf("Block %s is now MATURE (%d confirmations)! Direct coinbase PPLNS outputs are now spendable.", pb.BlockHash.String(), blockInfo.Confirmations)
 					pb.State = StatePaid
 					changed = true

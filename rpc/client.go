@@ -204,22 +204,25 @@ func (c *Client) callInternal(method string, params []interface{}, retry401 bool
 		return nil, err
 	}
 
-	// Catch HTTP errors before trying to parse JSON
+	// Retry once on HTTP 401 if cookie auth can be reloaded
 	if resp.StatusCode == 401 && !retry401 && c.loadCookie() {
 		return c.callInternal(method, params, true)
 	}
+
+	// Parse JSON-RPC errors before rejecting non-2xx HTTP statuses so both
+	// Vertcoin Core v23.2 (HTTP 500) and v32.1 (HTTP 200) return *RPCError.
+	var rpcResp RPCResponse
+	unmarshalErr := json.Unmarshal(body, &rpcResp)
+	if unmarshalErr == nil && rpcResp.Error != nil {
+		return nil, rpcResp.Error
+	}
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &HTTPError{StatusCode: resp.StatusCode, Body: string(body)}
 	}
 
-	var rpcResp RPCResponse
-	err = json.Unmarshal(body, &rpcResp)
-	if err != nil {
-		return nil, fmt.Errorf("JSON parse failed. HTTP %d. Error: %v | Body: %s", resp.StatusCode, err, string(body))
-	}
-
-	if rpcResp.Error != nil {
-		return nil, rpcResp.Error
+	if unmarshalErr != nil {
+		return nil, fmt.Errorf("JSON parse failed. HTTP %d. Error: %v | Body: %s", resp.StatusCode, unmarshalErr, string(body))
 	}
 
 	return &rpcResp, nil
