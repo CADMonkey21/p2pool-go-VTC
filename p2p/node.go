@@ -89,6 +89,7 @@ type Node struct {
 	IncomingShares       chan IncomingShare
 	bootstrapMu          sync.Mutex
 	bootstrapPeers       []string
+	dialCooldown         map[peer.ID]time.Time
 	persistPeers         bool
 	syncMutex            sync.Mutex
 	GetSyncDataFunc      func(withShares bool) ([]byte, []byte)
@@ -432,11 +433,13 @@ func (n *Node) SyncWithPeer(pid peer.ID) {
 func (n *Node) periodicSyncLoop() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	tickCount := 0
 	for {
 		select {
 		case <-n.ctx.Done():
 			return
 		case <-ticker.C:
+			tickCount++
 			peers := n.Host.Network().Peers()
 			if len(peers) == 0 {
 				if saved := n.getBootstrapPeers(); len(saved) > 0 {
@@ -444,9 +447,12 @@ func (n *Node) periodicSyncLoop() {
 					continue
 				}
 			}
+			runPeerEx := tickCount == 1 || tickCount%10 == 0
 			for _, pid := range peers {
 				go n.SyncWithPeer(pid)
-				go n.ExchangePeers(pid)
+				if runPeerEx {
+					go n.ExchangePeers(pid)
+				}
 			}
 		}
 	}
@@ -485,14 +491,28 @@ func (n *Node) addBootstrapPeerLocked(addr string) bool {
 		return false
 	}
 	suffix := "/p2p/" + pi.ID.String()
-	for i, existing := range n.bootstrapPeers {
-		if strings.HasSuffix(existing, suffix) {
-			if existing == addr {
-				return false
+	endpoint, _, _ := strings.Cut(addr, "/p2p/")
+	replacedIdx := -1
+	changed := false
+	for i := 0; i < len(n.bootstrapPeers); i++ {
+		existing := n.bootstrapPeers[i]
+		existingEndpoint, _, _ := strings.Cut(existing, "/p2p/")
+		if strings.HasSuffix(existing, suffix) || (endpoint != "" && existingEndpoint == endpoint) {
+			if replacedIdx == -1 {
+				replacedIdx = i
+				if existing != addr {
+					n.bootstrapPeers[i] = addr
+					changed = true
+				}
+			} else {
+				n.bootstrapPeers = append(n.bootstrapPeers[:i], n.bootstrapPeers[i+1:]...)
+				i--
+				changed = true
 			}
-			n.bootstrapPeers[i] = addr
-			return true
 		}
+	}
+	if replacedIdx != -1 {
+		return changed
 	}
 	if len(n.bootstrapPeers) >= maxCachedPeers {
 		n.bootstrapPeers = append(n.bootstrapPeers[1:], addr)
@@ -550,12 +570,30 @@ func (n *Node) mergeBootstrapPeers(incoming []string) []string {
 	return combined
 }
 
-func (n *Node) Bootstrap(bootstrapPeers []string) error {
-	dialList := n.mergeBootstrapPeers(bootstrapPeers)
-	if err := n.DHT.Bootstrap(n.ctx); err != nil {
-		return err
-	}
+const peerDialCooldown = 5 * time.Minute
 
+func (n *Node) reserveDial(id peer.ID, respectCooldown bool) bool {
+	n.bootstrapMu.Lock()
+	defer n.bootstrapMu.Unlock()
+	if n.dialCooldown == nil {
+		n.dialCooldown = make(map[peer.ID]time.Time)
+	}
+	if respectCooldown {
+		if until, ok := n.dialCooldown[id]; ok && time.Now().Before(until) {
+			return false
+		}
+	}
+	n.dialCooldown[id] = time.Now().Add(peerDialCooldown)
+	return true
+}
+
+func (n *Node) clearDialCooldown(id peer.ID) {
+	n.bootstrapMu.Lock()
+	defer n.bootstrapMu.Unlock()
+	delete(n.dialCooldown, id)
+}
+
+func (n *Node) dialPeers(dialList []string, respectCooldown bool) {
 	seenPeers := make(map[peer.ID]bool)
 	var wg sync.WaitGroup
 	for _, peerAddr := range dialList {
@@ -576,6 +614,7 @@ func (n *Node) Bootstrap(bootstrapPeers []string) error {
 			continue
 		}
 		if n.Host.Network().Connectedness(peerinfo.ID) == network.Connected {
+			n.clearDialCooldown(peerinfo.ID)
 			n.rememberPeer(peerAddr)
 			continue
 		}
@@ -583,13 +622,21 @@ func (n *Node) Bootstrap(bootstrapPeers []string) error {
 			continue
 		}
 		seenPeers[peerinfo.ID] = true
+		if !n.reserveDial(peerinfo.ID, respectCooldown) {
+			continue
+		}
 
 		wg.Add(1)
 		go func(pi peer.AddrInfo, rawAddr string) {
 			defer wg.Done()
 			if err := n.Host.Connect(n.ctx, pi); err != nil {
-				logging.Warnf("P2P: Failed to connect to bootstrap peer %s: %v", pi.ID, err)
+				if respectCooldown {
+					logging.Warnf("P2P: Failed to connect to peer %s (retry in %v): %v", pi.ID, peerDialCooldown, err)
+				} else {
+					logging.Warnf("P2P: Failed to connect to bootstrap peer %s: %v", pi.ID, err)
+				}
 			} else {
+				n.clearDialCooldown(pi.ID)
 				logging.Successf("P2P: Connected to bootstrap node: %s", pi.ID)
 				n.rememberPeer(rawAddr)
 				n.SyncWithPeer(pi.ID)
@@ -597,6 +644,14 @@ func (n *Node) Bootstrap(bootstrapPeers []string) error {
 		}(*peerinfo, peerAddr)
 	}
 	wg.Wait()
+}
+
+func (n *Node) Bootstrap(bootstrapPeers []string) error {
+	dialList := n.mergeBootstrapPeers(bootstrapPeers)
+	if err := n.DHT.Bootstrap(n.ctx); err != nil {
+		return err
+	}
+	n.dialPeers(dialList, false)
 	return nil
 }
 
@@ -933,6 +988,6 @@ func (n *Node) ExchangePeers(pid peer.ID) {
 	defer s.Close()
 	var addrs []string
 	if decodeLimited(s, maxSmallMsgSize, &addrs) == nil && len(addrs) > 0 {
-		go n.Bootstrap(addrs)
+		go n.dialPeers(addrs, true)
 	}
 }
