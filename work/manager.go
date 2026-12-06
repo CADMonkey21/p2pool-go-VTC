@@ -421,13 +421,17 @@ func (wm *WorkManager) WatchMaturedBlocks() {
 					if rpcErr, ok := err.(*rpc.RPCError); ok && rpcErr.Code == -5 {
 						logging.Warnf("Block %s appears orphaned", pb.BlockHash.String())
 						pb.State = StateOrphan
-						keep = false
+						if time.Since(pb.FoundTime) > 7*24*time.Hour {
+							keep = false
+						}
 						changed = true
 					}
 				} else if blockInfo.Confirmations < 0 {
 					logging.Warnf("Block %s was orphaned (confirmations: %d)", pb.BlockHash.String(), blockInfo.Confirmations)
 					pb.State = StateOrphan
-					keep = false
+					if time.Since(pb.FoundTime) > 7*24*time.Hour {
+						keep = false
+					}
 					changed = true
 				} else if int64(blockInfo.Confirmations) >= requiredConfirmations {
 					logging.Successf("Block %s is now MATURE (%d confirmations)! Direct coinbase PPLNS outputs are now spendable.", pb.BlockHash.String(), blockInfo.Confirmations)
@@ -620,7 +624,7 @@ func (wm *WorkManager) GetLastBlockFoundTime() time.Time {
 	defer wm.PendingMutex.Unlock()
 	var lastTime time.Time
 	for _, b := range wm.PendingBlocks {
-		if b.FoundTime.After(lastTime) {
+		if b.State != StateOrphan && b.FoundTime.After(lastTime) {
 			lastTime = b.FoundTime
 		}
 	}
@@ -688,9 +692,15 @@ func (wm *WorkManager) MergeRemoteBlocksJSON(data []byte) int {
 
 	added := 0
 	for _, rb := range remoteBlocks {
+		// Ignore blocks older than the 7-day retention window and remote orphans so
+		// WatchMaturedBlocks and peer sync do not repeatedly prune and re-hydrate them.
+		if rb.State == StateOrphan || (!rb.FoundTime.IsZero() && time.Since(rb.FoundTime) > 7*24*time.Hour) {
+			continue
+		}
 		exists := false
 		for _, pb := range wm.PendingBlocks {
-			if pb.BlockHeight == rb.BlockHeight {
+			if (rb.BlockHash != "" && pb.BlockHash != nil && pb.BlockHash.String() == rb.BlockHash) ||
+				(pb.State != StateOrphan && pb.BlockHeight == rb.BlockHeight) {
 				exists = true
 				break
 			}
