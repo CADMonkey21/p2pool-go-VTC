@@ -14,7 +14,7 @@ import (
 
 // Version is the release version. Release builds set it with
 // -ldflags "-X github.com/CADMonkey21/p2pool-go-VTC/config.Version=<tag>".
-var Version = "v1.2.1"
+var Version = "v1.3.0"
 
 type VardiffConfig struct {
 	TargetTime   float64 `yaml:"targetTime"`
