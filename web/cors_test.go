@@ -16,6 +16,12 @@ func TestAPINoCORSHeader(t *testing.T) {
 	for path, h := range map[string]func(*httptest.ResponseRecorder, string){
 		"/api/stats":  func(rec *httptest.ResponseRecorder, p string) { d.ServeHTTP(rec, httptest.NewRequest("GET", p, nil)) },
 		"/api/status": func(rec *httptest.ResponseRecorder, p string) { d.ServeStatus(rec, httptest.NewRequest("GET", p, nil)) },
+		"/local_stats": func(rec *httptest.ResponseRecorder, p string) {
+			d.ServeLocalStats(rec, httptest.NewRequest("GET", p, nil))
+		},
+		"/current_payouts": func(rec *httptest.ResponseRecorder, p string) {
+			d.ServeCurrentPayouts(rec, httptest.NewRequest("GET", p, nil))
+		},
 	} {
 		rec := httptest.NewRecorder()
 		h(rec, path)
