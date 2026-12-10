@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/btcsuite/btcd/btcutil/base58"
 	"github.com/btcsuite/btcd/btcutil/bech32"
+
+	"github.com/CADMonkey21/p2pool-go-VTC/work"
 )
 
 func TestHandleSubmitWithoutParams(t *testing.T) {
@@ -43,6 +46,8 @@ func TestIsValidVtcAddressRejectsMalformed(t *testing.T) {
 		return s
 	}
 	empty, _ := bech32.Encode("vtc", nil)
+	// Taproot payouts depend on the date, so pin it before activation.
+	setClock(t, time.Unix(work.TaprootPayoutActivationTime-1, 0))
 	for _, tc := range []struct {
 		name string
 		addr string
@@ -53,7 +58,7 @@ func TestIsValidVtcAddressRejectsMalformed(t *testing.T) {
 		{"no data part", empty, false},
 		{"v0 with bech32m checksum", enc(true, 0, prog(20)), false},
 		{"v0 bad program length", enc(false, 0, prog(10)), false},
-		{"Taproot (P2TR)", enc(true, 1, prog(32)), true},
+		{"Taproot before activation", enc(true, 1, prog(32)), false},
 		{"P2PKH", base58.CheckEncode(prog(20), 0x47), true},
 		{"P2PKH bad length", base58.CheckEncode(prog(32), 0x47), false},
 	} {
@@ -61,6 +66,19 @@ func TestIsValidVtcAddressRejectsMalformed(t *testing.T) {
 			t.Errorf("%s (%s): valid=%v, want %v", tc.name, tc.addr, got, tc.ok)
 		}
 	}
+
+	setClock(t, time.Unix(work.TaprootPayoutActivationTime, 0))
+	if !isValidVtcAddress(enc(true, 1, prog(32))) {
+		t.Error("Taproot from activation on: valid=false, want true")
+	}
+}
+
+// setClock makes the package see now as the current time until the test ends.
+func setClock(t *testing.T, now time.Time) {
+	t.Helper()
+	old := clock
+	clock = func() time.Time { return now }
+	t.Cleanup(func() { clock = old })
 }
 
 func TestParseAuthorizeUserAndHint(t *testing.T) {
