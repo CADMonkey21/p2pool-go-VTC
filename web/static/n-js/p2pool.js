@@ -4,57 +4,101 @@
 var api_url = "/api/stats";
 var reload_interval = 5000; // 5 seconds
 var currency_symbol = "VTC"; // You can change this if you fork for another coin
-var explorer_provider = "auto"; // Options: "auto", "cryptoid", "vtcblocks", "bitinfocharts"
-var active_mainnet_explorer = "cryptoid";
+var explorer_provider = "auto"; // Options: "auto", "vtcblocks", "insight", "bitinfocharts"
+var active_mainnet_explorer = "vtcblocks";
+
+function probeInsightFallback() {
+    $.ajax({
+        url: "https://insight.vertcoin.org/insight-api/status?q=getInfo",
+        method: "GET",
+        timeout: 3500,
+        success: function(res) {
+            if (res && res.info && parseInt(res.info.blocks, 10) > 2710000) {
+                active_mainnet_explorer = "insight";
+            } else {
+                active_mainnet_explorer = "bitinfocharts";
+            }
+        },
+        error: function() {
+            active_mainnet_explorer = "bitinfocharts";
+        }
+    });
+}
 
 function checkExplorerHealth() {
     if (explorer_provider !== "auto") {
         active_mainnet_explorer = explorer_provider;
         return;
     }
-    $.ajax({
-        url: "https://chainz.cryptoid.info/vtc/api.dws?q=getblockcount",
-        method: "GET",
-        timeout: 3500,
-        success: function(res) {
-            if (res && !isNaN(parseInt(res, 10))) {
-                active_mainnet_explorer = "cryptoid";
-            } else {
-                active_mainnet_explorer = "vtcblocks";
+    var ctrl = new AbortController();
+    var timer = setTimeout(function() { ctrl.abort(); }, 3500);
+
+    fetch("https://vtcblocks.com/api/v2", { method: "GET", mode: "cors", cache: "no-store", signal: ctrl.signal })
+        .then(function(res) {
+            clearTimeout(timer);
+            if (!res.ok) {
+                return null;
             }
-        },
-        error: function() {
-            active_mainnet_explorer = "vtcblocks";
-        }
-    });
+            return res.json();
+        })
+        .then(function(data) {
+            var height = data && data.blockbook ? parseInt(data.blockbook.bestHeight, 10) : 0;
+            if (height > 2710000) {
+                active_mainnet_explorer = "vtcblocks";
+            } else {
+                probeInsightFallback();
+            }
+        })
+        .catch(function(err) {
+            clearTimeout(timer);
+            if (err && err.name === "AbortError") {
+                probeInsightFallback();
+                return;
+            }
+            // Distinguish a missing CORS header from vtcblocks.com actually being offline
+            var ctrl2 = new AbortController();
+            var timer2 = setTimeout(function() { ctrl2.abort(); }, 2500);
+            fetch("https://vtcblocks.com/favicon.ico", { method: "GET", mode: "no-cors", cache: "no-store", signal: ctrl2.signal })
+                .then(function() {
+                    clearTimeout(timer2);
+                    active_mainnet_explorer = "vtcblocks";
+                })
+                .catch(function() {
+                    clearTimeout(timer2);
+                    probeInsightFallback();
+                });
+        });
 }
 checkExplorerHealth();
 setInterval(checkExplorerHealth, 300000);
 
 function getAddressExplorerUrl(address) {
     if (address && address.startsWith("tvtc1")) {
-        return "https://chainz.cryptoid.info/vtc-test/address.dws?" + address + ".htm";
+        return "#";
     }
     var provider = (explorer_provider === "auto") ? active_mainnet_explorer : explorer_provider;
-    if (provider === "vtcblocks") {
-        return "https://vtcblocks.com/address/" + address;
+    if (provider === "insight") {
+        return "https://insight.vertcoin.org/address/" + address;
     } else if (provider === "bitinfocharts") {
         return "https://bitinfocharts.com/vertcoin/address/" + address;
     }
-    return "https://chainz.cryptoid.info/vtc/address.dws?" + address + ".htm";
+    return "https://vtcblocks.com/address/" + address;
 }
 
 function getBlockExplorerUrl(blockTarget, isTestnet) {
     if (isTestnet) {
-        return "https://chainz.cryptoid.info/vtc-test/block.dws?" + blockTarget + ".htm";
+        return "#";
     }
     var provider = (explorer_provider === "auto") ? active_mainnet_explorer : explorer_provider;
-    if (provider === "vtcblocks") {
-        return "https://vtcblocks.com/block/" + blockTarget;
+    if (provider === "insight") {
+        if (/^[0-9a-fA-F]{64}$/.test(String(blockTarget))) {
+            return "https://insight.vertcoin.org/block/" + blockTarget;
+        }
+        return "https://bitinfocharts.com/vertcoin/block/" + blockTarget;
     } else if (provider === "bitinfocharts") {
         return "https://bitinfocharts.com/vertcoin/block/" + blockTarget;
     }
-    return "https://chainz.cryptoid.info/vtc/block.dws?" + blockTarget + ".htm";
+    return "https://vtcblocks.com/block/" + blockTarget;
 }
 
 // ==================================================================
